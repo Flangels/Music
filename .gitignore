@@ -1,0 +1,13 @@
+/target/
+.env
+*.mp3
+*.m4a
+*.flac
+*.wav
+*.ogg
+*.opus
+*.aac
+*.aiff
+*.ape
+*.wv
+*.wma
