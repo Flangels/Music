@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use anyhow::Result;
+use ratatui::style::Color;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,6 +48,67 @@ impl AlbumDirNaming {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UiTheme {
+    Cyan,
+    Green,
+    Magenta,
+    Yellow,
+    Blue,
+    Red,
+    White,
+}
+
+impl UiTheme {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Cyan => "Голубой (Cyan)",
+            Self::Green => "Зелёный (Green)",
+            Self::Magenta => "Фиолетовый (Magenta)",
+            Self::Yellow => "Жёлтый (Yellow)",
+            Self::Blue => "Синий (Blue)",
+            Self::Red => "Красный (Red)",
+            Self::White => "Белый (White)",
+        }
+    }
+
+    pub fn color(self) -> Color {
+        match self {
+            Self::Cyan => Color::Cyan,
+            Self::Green => Color::Green,
+            Self::Magenta => Color::Magenta,
+            Self::Yellow => Color::Yellow,
+            Self::Blue => Color::Blue,
+            Self::Red => Color::Red,
+            Self::White => Color::White,
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Cyan => Self::Green,
+            Self::Green => Self::Magenta,
+            Self::Magenta => Self::Yellow,
+            Self::Yellow => Self::Blue,
+            Self::Blue => Self::Red,
+            Self::Red => Self::White,
+            Self::White => Self::Cyan,
+        }
+    }
+
+    pub fn prev(self) -> Self {
+        match self {
+            Self::Cyan => Self::White,
+            Self::Green => Self::Cyan,
+            Self::Magenta => Self::Green,
+            Self::Yellow => Self::Magenta,
+            Self::Blue => Self::Yellow,
+            Self::Red => Self::Blue,
+            Self::White => Self::Red,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -54,6 +116,7 @@ pub struct AppConfig {
     pub album_naming: FileNaming,
     pub album_dir_naming: AlbumDirNaming,
     pub number_album_tracks: bool,
+    pub theme: UiTheme,
 }
 
 impl Default for AppConfig {
@@ -63,6 +126,7 @@ impl Default for AppConfig {
             album_naming: FileNaming::SongArtist,
             album_dir_naming: AlbumDirNaming::AlbumArtist,
             number_album_tracks: false,
+            theme: UiTheme::Cyan,
         }
     }
 }

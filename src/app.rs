@@ -664,12 +664,19 @@ impl App {
         }
     }
 
-    fn toggle_config_option(&mut self) {
+    fn step_config_option(&mut self, forward: bool) {
         match self.config_selected {
             0 => self.config.track_naming = self.config.track_naming.toggle(),
             1 => self.config.album_naming = self.config.album_naming.toggle(),
             2 => self.config.album_dir_naming = self.config.album_dir_naming.toggle(),
             3 => self.config.number_album_tracks = !self.config.number_album_tracks,
+            4 => {
+                self.config.theme = if forward {
+                    self.config.theme.next()
+                } else {
+                    self.config.theme.prev()
+                };
+            }
             _ => {}
         }
         let _ = self.config.save();
@@ -686,9 +693,10 @@ impl App {
             match k.code {
                 KeyCode::Esc => self.config_open = false,
                 KeyCode::Up => self.config_selected = self.config_selected.saturating_sub(1),
-                KeyCode::Down => self.config_selected = (self.config_selected + 1).min(3),
-                KeyCode::Enter | KeyCode::Char(' ') | KeyCode::Left | KeyCode::Right => {
-                    self.toggle_config_option()
+                KeyCode::Down => self.config_selected = (self.config_selected + 1).min(4),
+                KeyCode::Left => self.step_config_option(false),
+                KeyCode::Enter | KeyCode::Char(' ') | KeyCode::Right => {
+                    self.step_config_option(true)
                 }
                 KeyCode::Char(c) if matches!(normalize_hotkey(c), 'c' | 'q') => {
                     self.config_open = false

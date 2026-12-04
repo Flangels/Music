@@ -32,12 +32,13 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         String::new()
     };
 
+    let accent = app.config.theme.color();
     let title = Paragraph::new(Line::from(vec![
         Span::styled(
             " MUSIC SEARCH ",
             Style::default()
                 .fg(Color::Black)
-                .bg(Color::Cyan)
+                .bg(accent)
                 .add_modifier(Modifier::BOLD),
         ),
         Span::raw(format!(
@@ -48,7 +49,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     .block(
         Block::default()
             .borders(Borders::ALL)
-            .border_style(Style::default().fg(Color::Cyan)),
+            .border_style(Style::default().fg(accent)),
     );
     f.render_widget(title, root[0]);
 
@@ -84,7 +85,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                     x.provider().label()
                 );
                 ListItem::new(line).style(if i == app.selected {
-                    Style::default().fg(Color::Black).bg(Color::Cyan)
+                    Style::default().fg(Color::Black).bg(accent)
                 } else {
                     Style::default()
                 })
@@ -167,12 +168,13 @@ pub fn draw(f: &mut Frame, app: &mut App) {
 }
 
 fn draw_config_modal(f: &mut Frame, app: &App) {
-    let area = centered_rect(64, 12, f.area());
+    let accent = app.config.theme.color();
+    let area = centered_rect(64, 13, f.area());
     f.render_widget(Clear, area);
 
     let block = Block::default()
         .borders(Borders::ALL)
-        .border_style(Style::default().fg(Color::Cyan))
+        .border_style(Style::default().fg(accent))
         .title(" Настройки (конфиг) ");
     let inner = block.inner(area);
     f.render_widget(block, area);
@@ -198,6 +200,10 @@ fn draw_config_modal(f: &mut Frame, app: &App) {
                 "Выкл"
             }
         ),
+        format!(
+            "Цвет интерфейса:           < {} >",
+            app.config.theme.label()
+        ),
     ];
 
     let items: Vec<ListItem> = rows
@@ -208,7 +214,7 @@ fn draw_config_modal(f: &mut Frame, app: &App) {
             let style = if i == app.config_selected {
                 Style::default()
                     .fg(Color::Black)
-                    .bg(Color::Cyan)
+                    .bg(accent)
                     .add_modifier(Modifier::BOLD)
             } else {
                 Style::default()
