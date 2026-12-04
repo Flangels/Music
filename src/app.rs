@@ -382,7 +382,7 @@ impl App {
                             let item_clone = item.clone();
                             let final_path =
                                 tokio::task::spawn_blocking(move || -> Result<PathBuf> {
-                                    std::fs::write(&out_path, &audio_bytes)?;
+                                    write_audio_with_remux(&out_path, &audio_bytes, ext)?;
                                     tagger::write_metadata(
                                         &out_path,
                                         &item_clone,
@@ -554,7 +554,11 @@ impl App {
                                                 number_prefix,
                                             );
                                             tokio::task::spawn_blocking(move || -> Result<PathBuf> {
-                                                std::fs::write(&out_path, &audio_bytes)?;
+                                                write_audio_with_remux(
+                                                    &out_path,
+                                                    &audio_bytes,
+                                                    ext,
+                                                )?;
                                                 tagger::write_metadata(
                                                     &out_path,
                                                     &track_item,
@@ -796,6 +800,61 @@ fn normalize_hotkey(c: char) -> char {
         'с' | 'С' | 'C' => 'c',
         other => other,
     }
+}
+
+fn write_audio_with_remux(out_path: &std::path::Path, bytes: &[u8], ext: &str) -> Result<()> {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let tmp_in = std::env::temp_dir().join(format!(
+        "music_search_raw_{}_{}.{}",
+        std::process::id(),
+        stamp,
+        ext
+    ));
+    let tmp_out = std::env::temp_dir().join(format!(
+        "music_search_remux_{}_{}.{}",
+        std::process::id(),
+        stamp,
+        ext
+    ));
+
+    std::fs::write(&tmp_in, bytes)?;
+
+    let mut args = vec![
+        "-y".to_string(),
+        "-v".to_string(),
+        "error".to_string(),
+        "-i".to_string(),
+        tmp_in.display().to_string(),
+        "-c".to_string(),
+        "copy".to_string(),
+    ];
+    if ext == "m4a" {
+        args.push("-movflags".to_string());
+        args.push("+faststart".to_string());
+    }
+    args.push(tmp_out.display().to_string());
+
+    let remux_ok = std::process::Command::new("ffmpeg")
+        .args(&args)
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+        && tmp_out
+            .metadata()
+            .map(|m| m.len() > 0)
+            .unwrap_or(false);
+
+    let src = if remux_ok { &tmp_out } else { &tmp_in };
+    if std::fs::rename(src, out_path).is_err() {
+        std::fs::copy(src, out_path)?;
+    }
+
+    let _ = std::fs::remove_file(&tmp_in);
+    let _ = std::fs::remove_file(&tmp_out);
+    Ok(())
 }
 
 fn download_with_ytdlp(
