@@ -3,7 +3,16 @@ use ratatui_image::StatefulImage;
 
 use crate::{app::App, config::AppConfig, models::*};
 
+fn tr(en: bool, ru_text: &'static str, en_text: &'static str) -> &'static str {
+    if en {
+        en_text
+    } else {
+        ru_text
+    }
+}
+
 pub fn draw(f: &mut Frame, app: &mut App) {
+    let en = app.config.lang.is_en();
     let root = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
@@ -15,19 +24,28 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         .split(f.area());
 
     let mode = match app.mode {
-        SearchMode::Tracks => "Треки",
-        SearchMode::Albums => "Альбомы",
+        SearchMode::Tracks => tr(en, "Треки", "Tracks"),
+        SearchMode::Albums => tr(en, "Альбомы", "Albums"),
     };
-    let filter_label = app.filter.as_ref().map(|p| p.label()).unwrap_or("Все");
+    let filter_label = app
+        .filter
+        .as_ref()
+        .map(|p| p.label())
+        .unwrap_or_else(|| tr(en, "Все", "All"));
     let file_info = if let Some(name) = app
         .target_file
         .as_ref()
         .and_then(|p| p.file_name())
         .and_then(|n| n.to_str())
     {
-        format!("   Файл: {}", name)
+        format!("   {}: {}", tr(en, "Файл", "File"), name)
     } else if !app.album_files.is_empty() {
-        format!("   Альбом: {} файл(ов)", app.album_files.len())
+        format!(
+            "   {}: {} {}",
+            tr(en, "Альбом", "Album"),
+            app.album_files.len(),
+            tr(en, "файл(ов)", "file(s)")
+        )
     } else {
         String::new()
     };
@@ -42,8 +60,15 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                 .add_modifier(Modifier::BOLD),
         ),
         Span::raw(format!(
-            "  Режим: {}   Фильтр: {}{}   / поиск   Tab режим   f фильтр",
-            mode, filter_label, file_info
+            "  {}: {}   {}: {}{}   / {}   Tab {}   f {}",
+            tr(en, "Режим", "Mode"),
+            mode,
+            tr(en, "Фильтр", "Filter"),
+            filter_label,
+            file_info,
+            tr(en, "поиск", "search"),
+            tr(en, "режим", "mode"),
+            tr(en, "фильтр", "filter")
         )),
     ]))
     .block(
@@ -63,7 +88,11 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     } else {
         Style::default()
     })
-    .block(Block::default().borders(Borders::ALL).title("Запрос"));
+    .block(
+        Block::default()
+            .borders(Borders::ALL)
+            .title(tr(en, "Запрос", "Query")),
+    );
     f.render_widget(input, root[1]);
 
     let body = Layout::default()
@@ -93,21 +122,26 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             .collect::<Vec<_>>();
 
         let list_title = if app.loading {
-            format!("Результаты · осталось {} источника", app.pending)
+            if en {
+                format!("Results · {} source(s) left", app.pending)
+            } else {
+                format!("Результаты · осталось {} источника", app.pending)
+            }
         } else if let Some(p) = &app.filter {
             format!(
-                "Результаты ({} · {}/{})",
+                "{} ({} · {}/{})",
+                tr(en, "Результаты", "Results"),
                 p.label(),
                 filtered.len(),
                 app.results.len()
             )
         } else {
-            format!("Результаты ({})", filtered.len())
+            format!("{} ({})", tr(en, "Результаты", "Results"), filtered.len())
         };
 
         let selected_idx = (!filtered.is_empty())
             .then_some(app.selected.min(filtered.len().saturating_sub(1)));
-        let detail = detail_text(app, &filtered);
+        let detail = detail_text(app, &filtered, en);
         (items, list_title, selected_idx, detail)
     };
 
@@ -122,7 +156,9 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             .constraints([Constraint::Percentage(48), Constraint::Percentage(52)])
             .split(body[1]);
 
-        let cover_block = Block::default().borders(Borders::ALL).title("Обложка");
+        let cover_block = Block::default()
+            .borders(Borders::ALL)
+            .title(tr(en, "Обложка", "Cover"));
         let cover_inner = cover_block.inner(right[0]);
         f.render_widget(cover_block, right[0]);
 
@@ -131,9 +167,9 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             f.render_stateful_widget(image_widget, cover_inner, protocol);
         } else {
             let msg = if app.cover_url.is_some() {
-                "Загрузка обложки..."
+                tr(en, "Загрузка обложки...", "Loading cover...")
             } else {
-                "Обложка отсутствует"
+                tr(en, "Обложка отсутствует", "No cover")
             };
             f.render_widget(
                 Paragraph::new(msg).style(Style::default().fg(Color::Gray)),
@@ -143,16 +179,32 @@ pub fn draw(f: &mut Frame, app: &mut App) {
 
         let side = Paragraph::new(detail_lines)
             .wrap(Wrap { trim: false })
-            .block(Block::default().borders(Borders::ALL).title("Детали"));
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .title(tr(en, "Детали", "Details")),
+            );
         f.render_widget(side, right[1]);
     } else {
         let side = Paragraph::new(detail_lines)
             .wrap(Wrap { trim: false })
-            .block(Block::default().borders(Borders::ALL).title("Детали"));
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .title(tr(en, "Детали", "Details")),
+            );
         f.render_widget(side, body[1]);
     }
 
-    let footer_text = if !app.album_files.is_empty() {
+    let footer_text = if en {
+        if !app.album_files.is_empty() {
+            "Enter search/open · w write album · d download · c settings · / search · ↑↓ · f/0-6 filter · q quit"
+        } else if app.target_file.is_some() {
+            "Enter search/open · w write file · d download · c settings · / search · ↑↓ · f/0-6 filter · q quit"
+        } else {
+            "Enter search/open · d download · c settings · / or i search · ↑↓ · f or 0-6 filter · o open · q quit"
+        }
+    } else if !app.album_files.is_empty() {
         "Enter поиск/открыть · w записать альбом · d скачать · c настройки · / поле · ↑↓ · f/0-6 фильтр · q выход"
     } else if app.target_file.is_some() {
         "Enter поиск/открыть · w записать в файл · d скачать · c настройки · / поле · ↑↓ · f/0-6 фильтр · q выход"
@@ -163,46 +215,56 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     f.render_widget(footer, root[3]);
 
     if app.config_open {
-        draw_config_modal(f, app);
+        draw_config_modal(f, app, en);
     }
 }
 
-fn draw_config_modal(f: &mut Frame, app: &App) {
+fn draw_config_modal(f: &mut Frame, app: &App, en: bool) {
     let accent = app.config.theme.color();
-    let area = centered_rect(64, 13, f.area());
+    let area = centered_rect(64, 14, f.area());
     f.render_widget(Clear, area);
 
     let block = Block::default()
         .borders(Borders::ALL)
         .border_style(Style::default().fg(accent))
-        .title(" Настройки (конфиг) ");
+        .title(tr(en, " Настройки (конфиг) ", " Settings (config) "));
     let inner = block.inner(area);
     f.render_widget(block, area);
 
     let rows = [
         format!(
-            "Имя отдельного трека:     < {} >",
+            "{} < {} >",
+            tr(en, "Имя отдельного трека:    ", "Single track filename:   "),
             app.config.track_naming.label()
         ),
         format!(
-            "Имя трека в альбоме:       < {} >",
+            "{} < {} >",
+            tr(en, "Имя трека в альбоме:      ", "Album track filename:    "),
             app.config.album_naming.label()
         ),
         format!(
-            "Имя папки альбома:         < {} >",
+            "{} < {} >",
+            tr(en, "Имя папки альбома:        ", "Album folder name:       "),
             app.config.album_dir_naming.label()
         ),
         format!(
-            "Нумерация треков альбома:  < {} >",
+            "{} < {} >",
+            tr(en, "Нумерация треков альбома: ", "Number album tracks:     "),
             if app.config.number_album_tracks {
-                "Вкл (01. ...)"
+                tr(en, "Вкл (01. ...)", "On (01. ...)")
             } else {
-                "Выкл"
+                tr(en, "Выкл", "Off")
             }
         ),
         format!(
-            "Цвет интерфейса:           < {} >",
+            "{} < {} >",
+            tr(en, "Цвет интерфейса:          ", "UI color theme:          "),
             app.config.theme.label()
+        ),
+        format!(
+            "{} < {} >",
+            tr(en, "Язык / Language:          ", "Language / Язык:         "),
+            app.config.lang.label()
         ),
     ];
 
@@ -225,16 +287,22 @@ fn draw_config_modal(f: &mut Frame, app: &App) {
 
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Min(4), Constraint::Length(2)])
+        .constraints([Constraint::Min(6), Constraint::Length(2)])
         .split(inner);
 
     f.render_widget(List::new(items), chunks[0]);
 
     let path_hint = AppConfig::path()
         .map(|p| p.display().to_string())
-        .unwrap_or_else(|| "не сохраняется".into());
+        .unwrap_or_else(|| tr(en, "не сохраняется", "not saved").into());
     let hint = Paragraph::new(format!(
-        "↑↓ выбор · Enter/Space/←→ изменить · Esc/c закрыть\nФайл: {}",
+        "{}\n{}: {}",
+        tr(
+            en,
+            "↑↓ выбор · Enter/Space/←→ изменить · Esc/c закрыть",
+            "↑↓ select · Enter/Space/←→ toggle · Esc/c close"
+        ),
+        tr(en, "Файл", "File"),
         path_hint
     ))
     .style(Style::default().fg(Color::Gray));
@@ -260,7 +328,7 @@ fn centered_rect(percent_x: u16, height: u16, r: Rect) -> Rect {
         .split(vert[1])[1]
 }
 
-fn detail_text(app: &App, filtered: &[&SearchItem]) -> String {
+fn detail_text(app: &App, filtered: &[&SearchItem], en: bool) -> String {
     let mut out = app
         .statuses
         .iter()
@@ -276,10 +344,10 @@ fn detail_text(app: &App, filtered: &[&SearchItem]) -> String {
         .collect::<Vec<_>>();
 
     if let Some(notice) = &app.notice {
-        out.push(format!("Статус: {}", notice));
+        out.push(format!("{}: {}", tr(en, "Статус", "Status"), notice));
     }
     for e in &app.errors {
-        out.push(format!("Ошибка: {}", e));
+        out.push(format!("{}: {}", tr(en, "Ошибка", "Error"), e));
     }
 
     if let Some(item) = filtered.get(app.selected) {
@@ -288,7 +356,8 @@ fn detail_text(app: &App, filtered: &[&SearchItem]) -> String {
             SearchItem::Track(t) => {
                 out.push(t.title.clone());
                 out.push(format!(
-                    "Исполнитель: {}",
+                    "{}: {}",
+                    tr(en, "Исполнитель", "Artist"),
                     t.artists
                         .iter()
                         .map(|a| a.name.as_str())
@@ -296,16 +365,21 @@ fn detail_text(app: &App, filtered: &[&SearchItem]) -> String {
                         .join(", ")
                 ));
                 if let Some(a) = &t.album {
-                    out.push(format!("Альбом: {}", a.title));
+                    out.push(format!("{}: {}", tr(en, "Альбом", "Album"), a.title));
                 }
                 if let Some(d) = &t.release_date {
-                    out.push(format!("Дата: {}", d.display()));
+                    out.push(format!("{}: {}", tr(en, "Дата", "Date"), d.display()));
                 }
                 if let Some(ms) = t.duration_ms {
-                    out.push(format!("Длительность: {}:{:02}", ms / 60000, (ms / 1000) % 60));
+                    out.push(format!(
+                        "{}: {}:{:02}",
+                        tr(en, "Длительность", "Duration"),
+                        ms / 60000,
+                        (ms / 1000) % 60
+                    ));
                 }
                 if let Some(n) = t.track_number {
-                    out.push(format!("Трек: {}", n));
+                    out.push(format!("{}: {}", tr(en, "Трек", "Track"), n));
                 }
                 if let Some(isrc) = &t.isrc {
                     out.push(format!("ISRC: {}", isrc));
@@ -315,7 +389,8 @@ fn detail_text(app: &App, filtered: &[&SearchItem]) -> String {
             SearchItem::Album(a) => {
                 out.push(a.title.clone());
                 out.push(format!(
-                    "Исполнитель: {}",
+                    "{}: {}",
+                    tr(en, "Исполнитель", "Artist"),
                     a.artists
                         .iter()
                         .map(|x| x.name.as_str())
@@ -323,13 +398,13 @@ fn detail_text(app: &App, filtered: &[&SearchItem]) -> String {
                         .join(", ")
                 ));
                 if let Some(d) = &a.release_date {
-                    out.push(format!("Дата: {}", d.display()));
+                    out.push(format!("{}: {}", tr(en, "Дата", "Date"), d.display()));
                 }
                 if let Some(t) = a.total_tracks {
-                    out.push(format!("Треков: {}", t));
+                    out.push(format!("{}: {}", tr(en, "Треков", "Tracks"), t));
                 }
                 if let Some(kind) = &a.album_type {
-                    out.push(format!("Тип: {}", kind));
+                    out.push(format!("{}: {}", tr(en, "Тип", "Type"), kind));
                 }
                 out.push(format!("URL: {}", a.url));
             }

@@ -109,6 +109,32 @@ impl UiTheme {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UiLang {
+    Ru,
+    En,
+}
+
+impl UiLang {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Ru => "Русский",
+            Self::En => "English",
+        }
+    }
+
+    pub fn toggle(self) -> Self {
+        match self {
+            Self::Ru => Self::En,
+            Self::En => Self::Ru,
+        }
+    }
+
+    pub fn is_en(self) -> bool {
+        matches!(self, Self::En)
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -117,6 +143,7 @@ pub struct AppConfig {
     pub album_dir_naming: AlbumDirNaming,
     pub number_album_tracks: bool,
     pub theme: UiTheme,
+    pub lang: UiLang,
 }
 
 impl Default for AppConfig {
@@ -127,6 +154,7 @@ impl Default for AppConfig {
             album_dir_naming: AlbumDirNaming::AlbumArtist,
             number_album_tracks: false,
             theme: UiTheme::Cyan,
+            lang: UiLang::Ru,
         }
     }
 }

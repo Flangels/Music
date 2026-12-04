@@ -677,6 +677,7 @@ impl App {
                     self.config.theme.prev()
                 };
             }
+            5 => self.config.lang = self.config.lang.toggle(),
             _ => {}
         }
         let _ = self.config.save();
@@ -693,7 +694,7 @@ impl App {
             match k.code {
                 KeyCode::Esc => self.config_open = false,
                 KeyCode::Up => self.config_selected = self.config_selected.saturating_sub(1),
-                KeyCode::Down => self.config_selected = (self.config_selected + 1).min(4),
+                KeyCode::Down => self.config_selected = (self.config_selected + 1).min(5),
                 KeyCode::Left => self.step_config_option(false),
                 KeyCode::Enter | KeyCode::Char(' ') | KeyCode::Right => {
                     self.step_config_option(true)
