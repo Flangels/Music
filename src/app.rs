@@ -874,10 +874,12 @@ fn download_with_ytdlp(
         .map(|a| a.name.as_str())
         .collect::<Vec<_>>()
         .join(", ");
-    let query = if artists.is_empty() {
-        t.title.clone()
+    let target = if t.provider == Provider::YouTubeMusic && t.url.contains("watch?v=") {
+        t.url.clone()
+    } else if artists.is_empty() {
+        format!("ytsearch1:{}", t.title)
     } else {
-        format!("{} - {}", artists, t.title)
+        format!("ytsearch1:{} - {}", artists, t.title)
     };
 
     let stamp = std::time::SystemTime::now()
@@ -900,7 +902,7 @@ fn download_with_ytdlp(
             "0",
             "-o",
             &tmp_tmpl,
-            &format!("ytsearch1:{}", query),
+            &target,
         ])
         .output()
         .map_err(|e| anyhow::anyhow!("Не удалось запустить yt-dlp: {}", e))?;

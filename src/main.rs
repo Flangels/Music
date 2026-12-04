@@ -120,6 +120,7 @@ async fn main() -> Result<()> {
     let providers: Vec<Arc<dyn providers::MusicProvider>> = vec![
         Arc::new(providers::itunes::ITunes::new(client.clone())) as Arc<dyn providers::MusicProvider>,
         Arc::new(providers::deezer::Deezer::new(client.clone())),
+        Arc::new(providers::youtube_music::YouTubeMusic::new(client.clone())),
         Arc::new(providers::spotify::Spotify::new(client.clone())),
         Arc::new(providers::soundcloud::SoundCloud::new(client.clone())),
         Arc::new(providers::apple_music::AppleMusic::new(client.clone())),

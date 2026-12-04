@@ -1,8 +1,8 @@
 use serde::Serialize;
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
-pub enum Provider { Spotify, SoundCloud, AppleMusic, YandexMusic, ITunes, Deezer }
-impl Provider { pub fn label(&self) -> &'static str { match self { Self::Spotify => "Spotify", Self::SoundCloud => "SoundCloud", Self::AppleMusic => "Apple Music", Self::YandexMusic => "Яндекс Музыка", Self::ITunes => "iTunes", Self::Deezer => "Deezer" } } }
+pub enum Provider { Spotify, SoundCloud, AppleMusic, YandexMusic, ITunes, Deezer, YouTubeMusic }
+impl Provider { pub fn label(&self) -> &'static str { match self { Self::Spotify => "Spotify", Self::SoundCloud => "SoundCloud", Self::AppleMusic => "Apple Music", Self::YandexMusic => "Яндекс Музыка", Self::ITunes => "iTunes", Self::Deezer => "Deezer", Self::YouTubeMusic => "YT Music" } } }
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Artist { pub id: Option<String>, pub name: String, pub url: Option<String>, pub image_url: Option<String> }

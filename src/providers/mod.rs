@@ -29,3 +29,4 @@ pub mod soundcloud;
 pub mod yandex;
 pub mod itunes;
 pub mod deezer;
+pub mod youtube_music;
