@@ -91,7 +91,7 @@ impl App {
             filter: None,
             results: vec![],
             selected: 0,
-            input_active: !auto_search,
+            input_active: false,
             loading: false,
             should_quit: false,
             providers,
