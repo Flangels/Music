@@ -18,7 +18,7 @@ pub struct AlbumRef { pub id: Option<String>, pub title: String, pub url: Option
 #[derive(Clone, Debug, Serialize)]
 pub struct Track { pub provider: Provider, pub provider_id: String, pub title: String, pub artists: Vec<Artist>, pub album: Option<AlbumRef>, pub release_date: Option<ReleaseDate>, pub duration_ms: Option<u64>, pub explicit: Option<bool>, pub track_number: Option<u32>, pub disc_number: Option<u32>, pub genres: Vec<String>, pub isrc: Option<String>, pub url: String, pub artwork: Artwork, pub popularity: Option<u32>, pub preview_url: Option<String> }
 #[derive(Clone, Debug, Serialize)]
-pub struct AlbumTrack { pub position: u32, pub disc_number: Option<u32>, pub title: String, pub artists: Vec<Artist>, pub duration_ms: Option<u64>, pub explicit: Option<bool>, pub url: Option<String> }
+pub struct AlbumTrack { pub provider_id: Option<String>, pub position: u32, pub disc_number: Option<u32>, pub title: String, pub artists: Vec<Artist>, pub duration_ms: Option<u64>, pub explicit: Option<bool>, pub url: Option<String> }
 #[derive(Clone, Debug, Serialize)]
 pub struct Album { pub provider: Provider, pub provider_id: String, pub title: String, pub artists: Vec<Artist>, pub release_date: Option<ReleaseDate>, pub album_type: Option<String>, pub total_tracks: Option<u32>, pub genres: Vec<String>, pub label: Option<String>, pub artwork: Artwork, pub tracks: Vec<AlbumTrack>, pub url: String, pub popularity: Option<u32> }
 #[derive(Clone, Copy, Debug)]

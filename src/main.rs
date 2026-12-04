@@ -1,4 +1,5 @@
 mod app;
+mod config;
 mod models;
 mod providers;
 mod tagger;

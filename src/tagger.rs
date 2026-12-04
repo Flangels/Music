@@ -13,7 +13,10 @@ use lofty::{
     tag::Tag,
 };
 
-use crate::models::{Album, AlbumRef, AlbumTrack, SearchItem, Track};
+use crate::{
+    config::FileNaming,
+    models::{Album, AlbumRef, AlbumTrack, SearchItem, Track},
+};
 
 pub struct AlbumWriteSummary {
     pub updated_paths: Vec<PathBuf>,
@@ -84,8 +87,10 @@ pub fn write_metadata(
     path: &Path,
     item: &SearchItem,
     cover_bytes: Option<&[u8]>,
+    naming: FileNaming,
+    number_prefix: Option<u32>,
 ) -> Result<PathBuf> {
-    write_metadata_with_total(path, item, cover_bytes, None)
+    write_metadata_with_total(path, item, cover_bytes, None, naming, number_prefix)
 }
 
 fn write_metadata_with_total(
@@ -93,6 +98,8 @@ fn write_metadata_with_total(
     item: &SearchItem,
     cover_bytes: Option<&[u8]>,
     track_total_override: Option<u32>,
+    naming: FileNaming,
+    number_prefix: Option<u32>,
 ) -> Result<PathBuf> {
     let mut tagged_file = Probe::open(path)?.read()?;
     let tag_type = tagged_file.primary_tag_type();
@@ -176,13 +183,15 @@ fn write_metadata_with_total(
     }
 
     tagged_file.save_to_path(path, WriteOptions::default())?;
-    rename_to_song_artist(path, item)
+    rename_with_naming(path, item, naming, number_prefix)
 }
 
 pub fn write_album_metadata(
     paths: &[PathBuf],
     album: &Album,
     cover_bytes: Option<&[u8]>,
+    naming: FileNaming,
+    number_tracks: bool,
 ) -> Result<AlbumWriteSummary> {
     let mut used_tracks = HashSet::new();
     let mut updated_paths = Vec::with_capacity(paths.len());
@@ -256,11 +265,18 @@ pub fn write_album_metadata(
             }
         };
 
+        let number_prefix = if number_tracks {
+            track_item.track_number
+        } else {
+            None
+        };
         let new_path = write_metadata_with_total(
             path,
             &SearchItem::Track(track_item),
             cover_bytes,
             album.total_tracks,
+            naming,
+            number_prefix,
         )?;
         updated_paths.push(new_path);
     }
@@ -360,7 +376,7 @@ fn find_best_track<'a>(
     best.map(|(idx, _, tr)| (idx, tr))
 }
 
-fn sanitize_filename_part(s: &str) -> String {
+pub fn sanitize_filename_part(s: &str) -> String {
     let cleaned: String = s
         .chars()
         .map(|c| match c {
@@ -372,7 +388,7 @@ fn sanitize_filename_part(s: &str) -> String {
     cleaned.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn song_artist_base(item: &SearchItem) -> Option<String> {
+fn formatted_base(item: &SearchItem, naming: FileNaming, number_prefix: Option<u32>) -> Option<String> {
     let (title, artists) = match item {
         SearchItem::Track(t) => (
             t.title.as_str(),
@@ -394,16 +410,38 @@ fn song_artist_base(item: &SearchItem) -> Option<String> {
 
     let clean_title = sanitize_filename_part(title);
     let clean_artists = sanitize_filename_part(&artists);
-    match (clean_title.is_empty(), clean_artists.is_empty()) {
-        (false, false) => Some(format!("{} - {}", clean_title, clean_artists)),
-        (false, true) => Some(clean_title),
-        (true, false) => Some(clean_artists),
-        (true, true) => None,
-    }
+    let core = match naming {
+        FileNaming::SongOnly => {
+            if !clean_title.is_empty() {
+                clean_title
+            } else if !clean_artists.is_empty() {
+                clean_artists
+            } else {
+                return None;
+            }
+        }
+        FileNaming::SongArtist => match (clean_title.is_empty(), clean_artists.is_empty()) {
+            (false, false) => format!("{} - {}", clean_title, clean_artists),
+            (false, true) => clean_title,
+            (true, false) => clean_artists,
+            (true, true) => return None,
+        },
+    };
+
+    Some(match number_prefix {
+        Some(n) => format!("{:02}. {}", n, core),
+        None => core,
+    })
 }
 
-pub fn unique_track_path(dir: &Path, item: &SearchItem, ext: &str) -> PathBuf {
-    let base = song_artist_base(item).unwrap_or_else(|| "track".into());
+pub fn unique_track_path(
+    dir: &Path,
+    item: &SearchItem,
+    ext: &str,
+    naming: FileNaming,
+    number_prefix: Option<u32>,
+) -> PathBuf {
+    let base = formatted_base(item, naming, number_prefix).unwrap_or_else(|| "track".into());
     let mut candidate = dir.join(format!("{}.{}", base, ext));
     let mut idx = 2;
     while candidate.exists() {
@@ -413,8 +451,13 @@ pub fn unique_track_path(dir: &Path, item: &SearchItem, ext: &str) -> PathBuf {
     candidate
 }
 
-fn rename_to_song_artist(path: &Path, item: &SearchItem) -> Result<PathBuf> {
-    let Some(base) = song_artist_base(item) else {
+fn rename_with_naming(
+    path: &Path,
+    item: &SearchItem,
+    naming: FileNaming,
+    number_prefix: Option<u32>,
+) -> Result<PathBuf> {
+    let Some(base) = formatted_base(item, naming, number_prefix) else {
         return Ok(path.to_path_buf());
     };
 

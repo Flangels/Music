@@ -1,7 +1,7 @@
 use ratatui::{prelude::*, widgets::*};
 use ratatui_image::StatefulImage;
 
-use crate::{app::App, models::*};
+use crate::{app::App, config::AppConfig, models::*};
 
 pub fn draw(f: &mut Frame, app: &mut App) {
     let root = Layout::default()
@@ -152,14 +152,106 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     }
 
     let footer_text = if !app.album_files.is_empty() {
-        "Enter поиск/открыть · w записать альбом · d скачать (SC) · / поле · ↑↓ · f/0-6 фильтр · o открыть · q выход"
+        "Enter поиск/открыть · w записать альбом · d скачать · c настройки · / поле · ↑↓ · f/0-6 фильтр · q выход"
     } else if app.target_file.is_some() {
-        "Enter поиск/открыть · w записать в файл · d скачать (SC) · / поле · ↑↓ · f/0-6 фильтр · o открыть · q выход"
+        "Enter поиск/открыть · w записать в файл · d скачать · c настройки · / поле · ↑↓ · f/0-6 фильтр · q выход"
     } else {
-        "Enter поиск/открыть · d скачать (SoundCloud) · / или i поле · ↑↓ · f или 0-6 фильтр · o открыть · q выход"
+        "Enter поиск/открыть · d скачать · c настройки · / или i поле · ↑↓ · f или 0-6 фильтр · o открыть · q выход"
     };
     let footer = Paragraph::new(footer_text).style(Style::default().fg(Color::Gray));
     f.render_widget(footer, root[3]);
+
+    if app.config_open {
+        draw_config_modal(f, app);
+    }
+}
+
+fn draw_config_modal(f: &mut Frame, app: &App) {
+    let area = centered_rect(64, 12, f.area());
+    f.render_widget(Clear, area);
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(Color::Cyan))
+        .title(" Настройки (конфиг) ");
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+
+    let rows = [
+        format!(
+            "Имя отдельного трека:     < {} >",
+            app.config.track_naming.label()
+        ),
+        format!(
+            "Имя трека в альбоме:       < {} >",
+            app.config.album_naming.label()
+        ),
+        format!(
+            "Имя папки альбома:         < {} >",
+            app.config.album_dir_naming.label()
+        ),
+        format!(
+            "Нумерация треков альбома:  < {} >",
+            if app.config.number_album_tracks {
+                "Вкл (01. ...)"
+            } else {
+                "Выкл"
+            }
+        ),
+    ];
+
+    let items: Vec<ListItem> = rows
+        .into_iter()
+        .enumerate()
+        .map(|(i, text)| {
+            let prefix = if i == app.config_selected { "▶ " } else { "  " };
+            let style = if i == app.config_selected {
+                Style::default()
+                    .fg(Color::Black)
+                    .bg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default()
+            };
+            ListItem::new(format!("{}{}", prefix, text)).style(style)
+        })
+        .collect();
+
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Min(4), Constraint::Length(2)])
+        .split(inner);
+
+    f.render_widget(List::new(items), chunks[0]);
+
+    let path_hint = AppConfig::path()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| "не сохраняется".into());
+    let hint = Paragraph::new(format!(
+        "↑↓ выбор · Enter/Space/←→ изменить · Esc/c закрыть\nФайл: {}",
+        path_hint
+    ))
+    .style(Style::default().fg(Color::Gray));
+    f.render_widget(hint, chunks[1]);
+}
+
+fn centered_rect(percent_x: u16, height: u16, r: Rect) -> Rect {
+    let vert = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Min(0),
+            Constraint::Length(height.min(r.height)),
+            Constraint::Min(0),
+        ])
+        .split(r);
+    Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([
+            Constraint::Percentage((100 - percent_x) / 2),
+            Constraint::Percentage(percent_x),
+            Constraint::Percentage((100 - percent_x) / 2),
+        ])
+        .split(vert[1])[1]
 }
 
 fn detail_text(app: &App, filtered: &[&SearchItem]) -> String {

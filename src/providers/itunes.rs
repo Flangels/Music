@@ -210,6 +210,7 @@ impl MusicProvider for ITunes {
                 let title = x.track_name?;
                 let position = x.track_number?;
                 Some(AlbumTrack {
+                    provider_id: x.track_id.map(|v| v.to_string()),
                     position,
                     disc_number: x.disc_number,
                     title,

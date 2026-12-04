@@ -8,7 +8,12 @@ use ratatui_image::{picker::Picker, protocol::StatefulProtocol};
 use reqwest::Client;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
-use crate::{models::*, providers::MusicProvider, tagger, ui};
+use crate::{
+    config::{AlbumDirNaming, AppConfig, FileNaming},
+    models::*,
+    providers::MusicProvider,
+    tagger, ui,
+};
 
 pub enum EventMsg {
     Tracks(Provider, Vec<Track>),
@@ -18,6 +23,7 @@ pub enum EventMsg {
     TagResult(Result<(PathBuf, String), String>),
     AlbumTagResult(Result<(Vec<PathBuf>, String), String>),
     DownloadResult(Result<String, String>),
+    Notice(String),
 }
 
 pub struct App {
@@ -38,6 +44,9 @@ pub struct App {
     pub target_file: Option<PathBuf>,
     pub album_files: Vec<PathBuf>,
     pub notice: Option<String>,
+    pub config: AppConfig,
+    pub config_open: bool,
+    pub config_selected: usize,
     cover_cache: HashMap<String, (DynamicImage, Vec<u8>)>,
     client: Client,
     picker: Picker,
@@ -94,6 +103,9 @@ impl App {
             target_file,
             album_files,
             notice: None,
+            config: AppConfig::load(),
+            config_open: false,
+            config_selected: 0,
             cover_cache: HashMap::new(),
             client,
             picker,
@@ -173,6 +185,7 @@ impl App {
                 }
                 Err(err) => self.errors.push(format!("Запись тегов: {}", err)),
             },
+            EventMsg::Notice(msg) => self.notice = Some(msg),
             EventMsg::AlbumTagResult(res) => match res {
                 Ok((new_paths, msg)) => {
                     self.album_files = new_paths;
@@ -242,11 +255,12 @@ impl App {
             self.notice = Some("Запись метаданных...".into());
             let client = self.client.clone();
             let tx = self.tx.clone();
+            let naming = self.config.track_naming;
 
             tokio::spawn(async move {
                 let cover_bytes = fetch_cover_bytes(&client, cached_bytes, cover_urls).await;
                 let res = tokio::task::spawn_blocking(move || {
-                    tagger::write_metadata(&path, &item, cover_bytes.as_deref())
+                    tagger::write_metadata(&path, &item, cover_bytes.as_deref(), naming, None)
                 })
                 .await;
 
@@ -281,6 +295,8 @@ impl App {
             let paths = self.album_files.clone();
             let client = self.client.clone();
             let tx = self.tx.clone();
+            let album_naming = self.config.album_naming;
+            let number_tracks = self.config.number_album_tracks;
             let provider = self
                 .providers
                 .iter()
@@ -299,7 +315,13 @@ impl App {
                 }
 
                 let res = tokio::task::spawn_blocking(move || {
-                    tagger::write_album_metadata(&paths, &album, cover_bytes.as_deref())
+                    tagger::write_album_metadata(
+                        &paths,
+                        &album,
+                        cover_bytes.as_deref(),
+                        album_naming,
+                        number_tracks,
+                    )
                 })
                 .await;
 
@@ -323,57 +345,284 @@ impl App {
         let Some(item) = self.filtered_results().get(self.selected).cloned().cloned() else {
             return;
         };
-        let SearchItem::Track(ref track) = item else {
-            self.notice = Some("Скачивание доступно только для треков (SoundCloud)".into());
-            return;
-        };
-        let Some(provider) = self
-            .providers
-            .iter()
-            .find(|p| p.provider() == track.provider)
-            .cloned()
-        else {
-            return;
-        };
 
-        let track_id = track.provider_id.clone();
         let cover_urls = item.artwork_urls();
         let cached_bytes = cover_urls
             .first()
             .and_then(|u| self.cover_cache.get(u))
             .map(|(_, b)| b.clone());
-
-        self.notice = Some(format!("Скачивание {}...", track.title));
         let client = self.client.clone();
         let tx = self.tx.clone();
 
-        tokio::spawn(async move {
-            let result: Result<String> = async {
-                let (audio_bytes, ext) = provider.download_track(&track_id).await?;
+        match item {
+            SearchItem::Track(ref track) => {
+                let Some(provider) = self
+                    .providers
+                    .iter()
+                    .find(|p| p.provider() == track.provider)
+                    .cloned()
+                else {
+                    return;
+                };
 
-                let cwd = std::env::current_dir()?;
-                let out_path = tagger::unique_track_path(&cwd, &item, ext);
-                let cover_bytes = fetch_cover_bytes(&client, cached_bytes, cover_urls).await;
-                let item_clone = item.clone();
-                let final_path = tokio::task::spawn_blocking(move || -> Result<PathBuf> {
-                    std::fs::write(&out_path, &audio_bytes)?;
-                    tagger::write_metadata(&out_path, &item_clone, cover_bytes.as_deref())
-                })
-                .await??;
+                let track_provider = track.provider.clone();
+                let track_id = track.provider_id.clone();
+                let track_naming = self.config.track_naming;
+                self.notice = Some(format!("Скачивание {}...", track.title));
 
-                let name = final_path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("трек")
-                    .to_string();
-                Ok(format!("Скачано: {}", name))
+                tokio::spawn(async move {
+                    let result: Result<String> = async {
+                        let cwd = std::env::current_dir()?;
+                        let cover_bytes = fetch_cover_bytes(&client, cached_bytes, cover_urls).await;
+
+                        if track_provider == Provider::SoundCloud {
+                            let (audio_bytes, ext) = provider.download_track(&track_id).await?;
+                            let out_path =
+                                tagger::unique_track_path(&cwd, &item, ext, track_naming, None);
+                            let item_clone = item.clone();
+                            let final_path =
+                                tokio::task::spawn_blocking(move || -> Result<PathBuf> {
+                                    std::fs::write(&out_path, &audio_bytes)?;
+                                    tagger::write_metadata(
+                                        &out_path,
+                                        &item_clone,
+                                        cover_bytes.as_deref(),
+                                        track_naming,
+                                        None,
+                                    )
+                                })
+                                .await??;
+
+                            let name = final_path
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or("трек")
+                                .to_string();
+                            Ok(format!("Скачано: {}", name))
+                        } else {
+                            let item_clone = item.clone();
+                            let final_path =
+                                tokio::task::spawn_blocking(move || -> Result<PathBuf> {
+                                    download_with_ytdlp(
+                                        &cwd,
+                                        &item_clone,
+                                        cover_bytes.as_deref(),
+                                        track_naming,
+                                        None,
+                                    )
+                                })
+                                .await??;
+
+                            let name = final_path
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or("трек")
+                                .to_string();
+                            Ok(format!("Скачано (yt-dlp): {}", name))
+                        }
+                    }
+                    .await;
+
+                    let _ = tx.send(EventMsg::DownloadResult(
+                        result.map_err(|e| e.to_string()),
+                    ));
+                });
             }
-            .await;
+            SearchItem::Album(mut album) => {
+                let Some(provider) = self
+                    .providers
+                    .iter()
+                    .find(|p| p.provider() == album.provider)
+                    .cloned()
+                else {
+                    return;
+                };
 
-            let _ = tx.send(EventMsg::DownloadResult(
-                result.map_err(|e| e.to_string()),
-            ));
-        });
+                self.notice = Some(format!("Загрузка треклиста {}...", album.title));
+                let album_naming = self.config.album_naming;
+                let album_dir_naming = self.config.album_dir_naming;
+                let number_tracks = self.config.number_album_tracks;
+
+                tokio::spawn(async move {
+                    let result: Result<String> = async {
+                        let cwd = std::env::current_dir()?;
+                        let cover_bytes = fetch_cover_bytes(&client, cached_bytes, cover_urls).await;
+
+                        if album.tracks.is_empty() {
+                            album.tracks = provider.get_album_tracks(&album.provider_id).await?;
+                        }
+                        if album.tracks.is_empty() {
+                            return Err(anyhow::anyhow!("Не удалось получить треклист альбома"));
+                        }
+
+                        let artists_str = album
+                            .artists
+                            .iter()
+                            .map(|a| a.name.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        let clean_title = tagger::sanitize_filename_part(&album.title);
+                        let clean_artists = tagger::sanitize_filename_part(&artists_str);
+                        let dir_name = match album_dir_naming {
+                            AlbumDirNaming::AlbumOnly => {
+                                if !clean_title.is_empty() {
+                                    clean_title
+                                } else if !clean_artists.is_empty() {
+                                    clean_artists
+                                } else {
+                                    "Album".into()
+                                }
+                            }
+                            AlbumDirNaming::AlbumArtist => {
+                                match (clean_title.is_empty(), clean_artists.is_empty()) {
+                                    (false, false) => format!("{} - {}", clean_title, clean_artists),
+                                    (false, true) => clean_title,
+                                    (true, false) => clean_artists,
+                                    (true, true) => "Album".into(),
+                                }
+                            }
+                        };
+
+                        let album_dir = cwd.join(&dir_name);
+                        std::fs::create_dir_all(&album_dir)?;
+
+                        let album_ref = AlbumRef {
+                            id: Some(album.provider_id.clone()),
+                            title: album.title.clone(),
+                            url: Some(album.url.clone()),
+                            release_date: album.release_date.clone(),
+                            artwork: album.artwork.clone(),
+                        };
+
+                        let total = album.tracks.len();
+                        let mut ok_count = 0usize;
+                        let mut last_err: Option<String> = None;
+
+                        for (idx, tr) in album.tracks.iter().enumerate() {
+                            let _ = tx.send(EventMsg::Notice(format!(
+                                "Альбом: {}/{} — {}",
+                                idx + 1,
+                                total,
+                                tr.title
+                            )));
+
+                            let artists = if tr.artists.is_empty() {
+                                album.artists.clone()
+                            } else {
+                                tr.artists.clone()
+                            };
+
+                            let track_item = SearchItem::Track(Track {
+                                provider: album.provider.clone(),
+                                provider_id: tr
+                                    .provider_id
+                                    .clone()
+                                    .unwrap_or_else(|| album.provider_id.clone()),
+                                title: tr.title.clone(),
+                                artists,
+                                album: Some(album_ref.clone()),
+                                release_date: album.release_date.clone(),
+                                duration_ms: tr.duration_ms,
+                                explicit: tr.explicit,
+                                track_number: Some(tr.position),
+                                disc_number: tr.disc_number,
+                                genres: album.genres.clone(),
+                                isrc: None,
+                                url: tr.url.clone().unwrap_or_else(|| album.url.clone()),
+                                artwork: album.artwork.clone(),
+                                popularity: album.popularity,
+                                preview_url: None,
+                            });
+
+                            let dir_clone = album_dir.clone();
+                            let cover_clone = cover_bytes.clone();
+                            let number_prefix = if number_tracks {
+                                Some(tr.position)
+                            } else {
+                                None
+                            };
+
+                            let dl: Result<PathBuf> = if album.provider == Provider::SoundCloud {
+                                if let Some(tid) = tr.provider_id.as_deref() {
+                                    match provider.download_track(tid).await {
+                                        Ok((audio_bytes, ext)) => {
+                                            let out_path = tagger::unique_track_path(
+                                                &dir_clone,
+                                                &track_item,
+                                                ext,
+                                                album_naming,
+                                                number_prefix,
+                                            );
+                                            tokio::task::spawn_blocking(move || -> Result<PathBuf> {
+                                                std::fs::write(&out_path, &audio_bytes)?;
+                                                tagger::write_metadata(
+                                                    &out_path,
+                                                    &track_item,
+                                                    cover_clone.as_deref(),
+                                                    album_naming,
+                                                    number_prefix,
+                                                )
+                                            })
+                                            .await
+                                            .map_err(|e| anyhow::anyhow!(e))
+                                            .and_then(|r| r)
+                                        }
+                                        Err(e) => Err(e),
+                                    }
+                                } else {
+                                    tokio::task::spawn_blocking(move || {
+                                        download_with_ytdlp(
+                                            &dir_clone,
+                                            &track_item,
+                                            cover_clone.as_deref(),
+                                            album_naming,
+                                            number_prefix,
+                                        )
+                                    })
+                                    .await
+                                    .map_err(|e| anyhow::anyhow!(e))
+                                    .and_then(|r| r)
+                                }
+                            } else {
+                                tokio::task::spawn_blocking(move || {
+                                    download_with_ytdlp(
+                                        &dir_clone,
+                                        &track_item,
+                                        cover_clone.as_deref(),
+                                        album_naming,
+                                        number_prefix,
+                                    )
+                                })
+                                .await
+                                .map_err(|e| anyhow::anyhow!(e))
+                                .and_then(|r| r)
+                            };
+
+                            match dl {
+                                Ok(_) => ok_count += 1,
+                                Err(e) => last_err = Some(e.to_string()),
+                            }
+                        }
+
+                        if ok_count == 0 {
+                            if let Some(err) = last_err {
+                                return Err(anyhow::anyhow!(err));
+                            }
+                        }
+
+                        Ok(format!(
+                            "Альбом скачан ({}/{}): {}",
+                            ok_count, total, dir_name
+                        ))
+                    }
+                    .await;
+
+                    let _ = tx.send(EventMsg::DownloadResult(
+                        result.map_err(|e| e.to_string()),
+                    ));
+                });
+            }
+        }
     }
 
     fn cycle_filter(&mut self) {
@@ -411,11 +660,37 @@ impl App {
         }
     }
 
+    fn toggle_config_option(&mut self) {
+        match self.config_selected {
+            0 => self.config.track_naming = self.config.track_naming.toggle(),
+            1 => self.config.album_naming = self.config.album_naming.toggle(),
+            2 => self.config.album_dir_naming = self.config.album_dir_naming.toggle(),
+            3 => self.config.number_album_tracks = !self.config.number_album_tracks,
+            _ => {}
+        }
+        let _ = self.config.save();
+    }
+
     fn key(&mut self, k: KeyEvent) {
         if k.modifiers.contains(KeyModifiers::CONTROL)
             && matches!(k.code, KeyCode::Char(c) if normalize_hotkey(c) == 'c')
         {
             self.should_quit = true;
+            return;
+        }
+        if self.config_open {
+            match k.code {
+                KeyCode::Esc => self.config_open = false,
+                KeyCode::Up => self.config_selected = self.config_selected.saturating_sub(1),
+                KeyCode::Down => self.config_selected = (self.config_selected + 1).min(3),
+                KeyCode::Enter | KeyCode::Char(' ') | KeyCode::Left | KeyCode::Right => {
+                    self.toggle_config_option()
+                }
+                KeyCode::Char(c) if matches!(normalize_hotkey(c), 'c' | 'q') => {
+                    self.config_open = false
+                }
+                _ => {}
+            }
             return;
         }
         match k.code {
@@ -459,6 +734,7 @@ impl App {
                 '0'..='9' => self.set_filter_index((c as u8 - b'0') as usize),
                 'o' => self.open_selected(),
                 'd' => self.download_selected(),
+                'c' => self.config_open = true,
                 'w' if self.has_target() => self.write_tags(),
                 _ => {}
             },
@@ -520,6 +796,76 @@ fn normalize_hotkey(c: char) -> char {
         'с' | 'С' | 'C' => 'c',
         other => other,
     }
+}
+
+fn download_with_ytdlp(
+    cwd: &std::path::Path,
+    item: &SearchItem,
+    cover_bytes: Option<&[u8]>,
+    naming: FileNaming,
+    number_prefix: Option<u32>,
+) -> Result<PathBuf> {
+    let SearchItem::Track(t) = item else {
+        return Err(anyhow::anyhow!("Скачивание поддерживается только для треков"));
+    };
+
+    let artists = t
+        .artists
+        .iter()
+        .map(|a| a.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let query = if artists.is_empty() {
+        t.title.clone()
+    } else {
+        format!("{} - {}", artists, t.title)
+    };
+
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let tmp_base = std::env::temp_dir().join(format!("music_search_{}_{}", std::process::id(), stamp));
+    let tmp_tmpl = format!("{}.%(ext)s", tmp_base.display());
+    let tmp_mp3 = tmp_base.with_extension("mp3");
+
+    let output = std::process::Command::new("yt-dlp")
+        .args([
+            "--no-playlist",
+            "--quiet",
+            "--no-warnings",
+            "-x",
+            "--audio-format",
+            "mp3",
+            "--audio-quality",
+            "0",
+            "-o",
+            &tmp_tmpl,
+            &format!("ytsearch1:{}", query),
+        ])
+        .output()
+        .map_err(|e| anyhow::anyhow!("Не удалось запустить yt-dlp: {}", e))?;
+
+    if !output.status.success() {
+        let _ = std::fs::remove_file(&tmp_mp3);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(anyhow::anyhow!(
+            "yt-dlp завершился с ошибкой: {}",
+            stderr.trim()
+        ));
+    }
+
+    if !tmp_mp3.is_file() {
+        return Err(anyhow::anyhow!("yt-dlp не создал выходной mp3-файл"));
+    }
+
+    let out_path = tagger::unique_track_path(cwd, item, "mp3", naming, number_prefix);
+    if std::fs::rename(&tmp_mp3, &out_path).is_err() {
+        std::fs::copy(&tmp_mp3, &out_path)?;
+        let _ = std::fs::remove_file(&tmp_mp3);
+    }
+
+    tagger::write_metadata(&out_path, item, cover_bytes, naming, number_prefix)
 }
 
 async fn fetch_cover_bytes(

@@ -59,6 +59,7 @@ struct DzArtist {
 
 #[derive(Deserialize)]
 struct DzAlbumTrack {
+    id: Option<u64>,
     title: String,
     link: Option<String>,
     duration: Option<u64>,
@@ -219,6 +220,7 @@ impl MusicProvider for Deezer {
             .into_iter()
             .enumerate()
             .map(|(idx, x)| AlbumTrack {
+                provider_id: x.id.map(|v| v.to_string()),
                 position: x.track_position.unwrap_or((idx + 1) as u32),
                 disc_number: x.disk_number,
                 title: x.title,

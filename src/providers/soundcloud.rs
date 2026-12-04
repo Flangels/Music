@@ -170,6 +170,21 @@ struct ScUser {
 }
 
 #[derive(Deserialize)]
+struct ScPlaylist {
+    #[serde(default)]
+    tracks: Vec<ScPlaylistTrack>,
+}
+
+#[derive(Deserialize)]
+struct ScPlaylistTrack {
+    id: u64,
+    title: Option<String>,
+    permalink_url: Option<String>,
+    duration: Option<u64>,
+    user: Option<ScUser>,
+}
+
+#[derive(Deserialize)]
 struct ScAlbum {
     id: u64,
     title: String,
@@ -423,6 +438,74 @@ impl MusicProvider for SoundCloud {
         Err(last_err.unwrap_or_else(|| {
             anyhow!("У этого трека нет доступного аудиопотока (возможно Go+)")
         }))
+    }
+
+    async fn get_album_tracks(&self, album_id: &str) -> Result<Vec<AlbumTrack>> {
+        let id = self.resolve_client_id().await?;
+        let playlist = self
+            .client
+            .get(format!("https://api-v2.soundcloud.com/playlists/{album_id}"))
+            .query(&[("client_id", id.as_str())])
+            .send()
+            .await?
+            .error_for_status()?
+            .json::<ScPlaylist>()
+            .await?;
+
+        let mut by_id: std::collections::HashMap<u64, ScPlaylistTrack> =
+            std::collections::HashMap::new();
+        let mut missing_ids = Vec::new();
+        let ordered_ids: Vec<u64> = playlist.tracks.iter().map(|t| t.id).collect();
+
+        for t in playlist.tracks {
+            if t.title.is_some() {
+                by_id.insert(t.id, t);
+            } else {
+                missing_ids.push(t.id);
+            }
+        }
+
+        for chunk in missing_ids.chunks(50) {
+            let ids_param = chunk
+                .iter()
+                .map(|v| v.to_string())
+                .collect::<Vec<_>>()
+                .join(",");
+            if let Ok(resp) = self
+                .client
+                .get("https://api-v2.soundcloud.com/tracks")
+                .query(&[("ids", ids_param.as_str()), ("client_id", id.as_str())])
+                .send()
+                .await
+            {
+                if let Ok(ok) = resp.error_for_status() {
+                    if let Ok(more) = ok.json::<Vec<ScPlaylistTrack>>().await {
+                        for t in more {
+                            by_id.insert(t.id, t);
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok(ordered_ids
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, tid)| {
+                let t = by_id.remove(&tid)?;
+                let title = t.title?;
+                Some(AlbumTrack {
+                    provider_id: Some(tid.to_string()),
+                    position: (i + 1) as u32,
+                    disc_number: None,
+                    title,
+                    artists: t.user.map(|u| vec![artist(&u)]).unwrap_or_default(),
+                    duration_ms: t.duration,
+                    explicit: None,
+                    url: t.permalink_url,
+                })
+            })
+            .collect())
     }
 }
 
