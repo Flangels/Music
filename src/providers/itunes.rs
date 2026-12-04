@@ -25,6 +25,7 @@ struct Resp {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Item {
+    wrapper_type: Option<String>,
     track_id: Option<u64>,
     track_name: Option<String>,
     artist_id: Option<u64>,
@@ -226,5 +227,118 @@ impl MusicProvider for ITunes {
                 })
             })
             .collect())
+    }
+
+    async fn resolve_url(&self, raw_url: &str) -> Result<Option<SearchItem>> {
+        if !raw_url.contains("music.apple.com") && !raw_url.contains("itunes.apple.com") {
+            return Ok(None);
+        }
+        let parsed = reqwest::Url::parse(raw_url)?;
+        let track_param = parsed
+            .query_pairs()
+            .find(|(k, _)| k == "i")
+            .map(|(_, v)| v.into_owned());
+
+        let id = if let Some(tid) = track_param {
+            tid
+        } else {
+            let last_seg = parsed
+                .path_segments()
+                .and_then(|s| s.filter(|p| !p.is_empty()).last())
+                .unwrap_or("");
+            let digits = last_seg.strip_prefix("id").unwrap_or(last_seg);
+            if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+                return Ok(None);
+            }
+            digits.to_string()
+        };
+
+        let resp = self
+            .client
+            .get("https://itunes.apple.com/lookup")
+            .query(&[("id", id.as_str())])
+            .send()
+            .await?
+            .error_for_status()?
+            .json::<Resp>()
+            .await?;
+
+        let Some(x) = resp.results.into_iter().next() else {
+            return Ok(None);
+        };
+
+        if x.wrapper_type.as_deref() == Some("collection") || x.track_id.is_none() {
+            let Some(cid) = x.collection_id else {
+                return Ok(None);
+            };
+            let Some(title) = x.collection_name else {
+                return Ok(None);
+            };
+            let artist = Artist {
+                id: x.artist_id.map(|v| v.to_string()),
+                name: x.artist_name.unwrap_or_else(|| "Неизвестный".into()),
+                url: x.artist_view_url,
+                image_url: None,
+            };
+            return Ok(Some(SearchItem::Album(Album {
+                provider: Provider::ITunes,
+                provider_id: cid.to_string(),
+                title,
+                artists: vec![artist],
+                release_date: parse_date(x.release_date.as_deref()),
+                album_type: x.collection_type,
+                total_tracks: x.track_count,
+                genres: x.primary_genre_name.into_iter().collect(),
+                label: None,
+                artwork: art(x.artwork_url100.as_deref()),
+                tracks: vec![],
+                url: x.collection_view_url.unwrap_or_else(|| raw_url.to_string()),
+                popularity: None,
+            })));
+        }
+
+        let Some(tid) = x.track_id else {
+            return Ok(None);
+        };
+        let Some(title) = x.track_name else {
+            return Ok(None);
+        };
+        let release_date = parse_date(x.release_date.as_deref());
+        let artwork = art(x.artwork_url100.as_deref());
+        let artist = Artist {
+            id: x.artist_id.map(|v| v.to_string()),
+            name: x.artist_name.unwrap_or_else(|| "Неизвестный".into()),
+            url: x.artist_view_url,
+            image_url: None,
+        };
+        let album = x.collection_name.map(|name| AlbumRef {
+            id: x.collection_id.map(|v| v.to_string()),
+            title: name,
+            url: x.collection_view_url.clone(),
+            release_date: release_date.clone(),
+            artwork: artwork.clone(),
+        });
+
+        Ok(Some(SearchItem::Track(Track {
+            provider: Provider::ITunes,
+            provider_id: tid.to_string(),
+            title,
+            artists: vec![artist],
+            album,
+            release_date,
+            duration_ms: x.track_time_millis,
+            explicit: x.track_explicitness.map(|e| e == "explicit"),
+            track_number: x.track_number,
+            disc_number: x.disc_number,
+            genres: x.primary_genre_name.into_iter().collect(),
+            isrc: None,
+            url: x
+                .track_view_url
+                .or(x.collection_view_url)
+                .unwrap_or_else(|| raw_url.to_string()),
+            artwork,
+            popularity: None,
+            preview_url: x.preview_url,
+        })))
     }
 }

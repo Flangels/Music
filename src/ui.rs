@@ -26,6 +26,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     let mode = match app.mode {
         SearchMode::Tracks => tr(en, "Треки", "Tracks"),
         SearchMode::Albums => tr(en, "Альбомы", "Albums"),
+        SearchMode::Playlists => tr(en, "Плейлисты", "Playlists"),
     };
     let filter_label = app
         .filter
@@ -78,6 +79,11 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     );
     f.render_widget(title, root[0]);
 
+    let search_row = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([Constraint::Percentage(66), Constraint::Percentage(34)])
+        .split(root[1]);
+
     let input = Paragraph::new(format!(
         "{}{}",
         if app.input_active { "> " } else { "  " },
@@ -93,7 +99,26 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             .borders(Borders::ALL)
             .title(tr(en, "Запрос", "Query")),
     );
-    f.render_widget(input, root[1]);
+    f.render_widget(input, search_row[0]);
+
+    let artist_input = Paragraph::new(format!(
+        "{}{}",
+        if app.artist_input_active { "> " } else { "  " },
+        app.artist_filter
+    ))
+    .style(if app.artist_input_active {
+        Style::default().fg(Color::Yellow)
+    } else if !app.artist_filter.is_empty() {
+        Style::default().fg(accent)
+    } else {
+        Style::default()
+    })
+    .block(
+        Block::default()
+            .borders(Borders::ALL)
+            .title(tr(en, "Артист (a)", "Artist filter (a)")),
+    );
+    f.render_widget(artist_input, search_row[1]);
 
     let body = Layout::default()
         .direction(Direction::Horizontal)
@@ -198,18 +223,18 @@ pub fn draw(f: &mut Frame, app: &mut App) {
 
     let footer_text = if en {
         if !app.album_files.is_empty() {
-            "Enter search/open · w write album · d download · c settings · / search · ↑↓ · f/0-6 filter · q quit"
+            "Enter search/open · w write album · d download · c settings · / search · a artist · f/0-6 filter · q quit"
         } else if app.target_file.is_some() {
-            "Enter search/open · w write file · d download · c settings · / search · ↑↓ · f/0-6 filter · q quit"
+            "Enter search/open · w write file · d download · c settings · / search · a artist · f/0-6 filter · q quit"
         } else {
-            "Enter search/open · d download · c settings · / or i search · ↑↓ · f or 0-6 filter · o open · q quit"
+            "Enter search/open · d download · c settings · / search · a artist · ↑↓ · f/0-6 filter · o open · q quit"
         }
     } else if !app.album_files.is_empty() {
-        "Enter поиск/открыть · w записать альбом · d скачать · c настройки · / поле · ↑↓ · f/0-6 фильтр · q выход"
+        "Enter поиск/открыть · w записать альбом · d скачать · c настройки · / поле · a артист · f/0-6 фильтр · q выход"
     } else if app.target_file.is_some() {
-        "Enter поиск/открыть · w записать в файл · d скачать · c настройки · / поле · ↑↓ · f/0-6 фильтр · q выход"
+        "Enter поиск/открыть · w записать в файл · d скачать · c настройки · / поле · a артист · f/0-6 фильтр · q выход"
     } else {
-        "Enter поиск/открыть · d скачать · c настройки · / или i поле · ↑↓ · f или 0-6 фильтр · o открыть · q выход"
+        "Enter поиск/открыть · d скачать · c настройки · / поле · a артист · ↑↓ · f/0-6 фильтр · o открыть · q выход"
     };
     let footer = Paragraph::new(footer_text).style(Style::default().fg(Color::Gray));
     f.render_widget(footer, root[3]);

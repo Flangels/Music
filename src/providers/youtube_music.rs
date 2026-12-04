@@ -429,4 +429,104 @@ impl MusicProvider for YouTubeMusic {
 
         Ok(tracks)
     }
+
+    async fn resolve_url(&self, raw_url: &str) -> Result<Option<SearchItem>> {
+        if !raw_url.contains("youtube.com") && !raw_url.contains("youtu.be") {
+            return Ok(None);
+        }
+        let parsed = reqwest::Url::parse(raw_url)?;
+        let video_id = if raw_url.contains("youtu.be") {
+            parsed
+                .path_segments()
+                .and_then(|mut s| s.next())
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        } else {
+            parsed
+                .query_pairs()
+                .find(|(k, _)| k == "v")
+                .map(|(_, v)| v.into_owned())
+        };
+
+        if let Some(vid) = video_id {
+            let watch_url = format!("https://music.youtube.com/watch?v={vid}");
+            let oembed = self
+                .client
+                .get("https://www.youtube.com/oembed")
+                .query(&[("url", watch_url.as_str()), ("format", "json")])
+                .send()
+                .await?
+                .error_for_status()?
+                .json::<Value>()
+                .await?;
+
+            let title = oembed
+                .get("title")
+                .and_then(|v| v.as_str())
+                .unwrap_or("YouTube Track")
+                .to_string();
+            let author = oembed
+                .get("author_name")
+                .and_then(|v| v.as_str())
+                .map(|name| Artist {
+                    id: None,
+                    name: name.strip_suffix(" - Topic").unwrap_or(name).to_string(),
+                    url: None,
+                    image_url: None,
+                });
+            let thumb = oembed
+                .get("thumbnail_url")
+                .and_then(|v| v.as_str())
+                .map(str::to_string);
+
+            return Ok(Some(SearchItem::Track(Track {
+                provider: Provider::YouTubeMusic,
+                provider_id: vid,
+                title,
+                artists: author.into_iter().collect(),
+                album: None,
+                release_date: None,
+                duration_ms: None,
+                explicit: None,
+                track_number: None,
+                disc_number: None,
+                genres: vec![],
+                isrc: None,
+                url: watch_url,
+                artwork: Artwork {
+                    small: thumb.clone(),
+                    medium: thumb.clone(),
+                    large: thumb.clone(),
+                    original: thumb,
+                },
+                popularity: None,
+                preview_url: None,
+            })));
+        }
+
+        if let Some(browse_id) = parsed
+            .path_segments()
+            .and_then(|mut s| s.find(|seg| seg.starts_with("MPREb_") || seg.starts_with("OLAK5uy_")))
+            .map(str::to_string)
+        {
+            let tracks = self.get_album_tracks(&browse_id).await.unwrap_or_default();
+            return Ok(Some(SearchItem::Album(Album {
+                provider: Provider::YouTubeMusic,
+                provider_id: browse_id.clone(),
+                title: browse_id.clone(),
+                artists: vec![],
+                release_date: None,
+                album_type: Some("Album".into()),
+                total_tracks: (!tracks.is_empty()).then_some(tracks.len() as u32),
+                genres: vec![],
+                label: None,
+                artwork: Artwork::default(),
+                tracks,
+                url: raw_url.to_string(),
+                popularity: None,
+            })));
+        }
+
+        Ok(None)
+    }
 }

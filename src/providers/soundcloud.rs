@@ -126,6 +126,7 @@ fn extract_client_id(js: &str) -> Option<String> {
 struct ScTrackDetail {
     media: Option<ScMedia>,
     track_authorization: Option<String>,
+    policy: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -138,6 +139,8 @@ struct ScMedia {
 struct ScTranscoding {
     url: String,
     format: Option<ScFormat>,
+    #[serde(default)]
+    snipped: bool,
 }
 
 #[derive(Deserialize)]
@@ -257,29 +260,11 @@ impl MusicProvider for SoundCloud {
     }
 
     async fn search_albums(&self, q: &str) -> Result<Vec<Album>> {
-        let xs: Vec<ScAlbum> = self.search("albums", q).await?;
-        Ok(xs
-            .into_iter()
-            .map(|x| Album {
-                provider: Provider::SoundCloud,
-                provider_id: x.id.to_string(),
-                title: x.title,
-                artists: vec![artist(&x.user)],
-                release_date: x.release_year.map(|year| ReleaseDate {
-                    year,
-                    month: None,
-                    day: None,
-                }),
-                album_type: None,
-                total_tracks: x.track_count,
-                genres: vec![],
-                label: None,
-                artwork: art(x.artwork_url),
-                tracks: vec![],
-                url: x.permalink_url,
-                popularity: None,
-            })
-            .collect())
+        self.search_sets("albums", q, None).await
+    }
+
+    async fn search_playlists(&self, q: &str) -> Result<Vec<Album>> {
+        self.search_sets("playlists", q, Some("Playlist".into())).await
     }
 
     async fn download_track(&self, track_id: &str) -> Result<(Vec<u8>, &'static str)> {
@@ -295,15 +280,21 @@ impl MusicProvider for SoundCloud {
             .await?;
 
         let track_auth = detail.track_authorization.as_deref();
+        let is_snip_policy = detail.policy.as_deref() == Some("SNIP");
         let transcodings = detail.media.map(|m| m.transcodings).unwrap_or_default();
+
+        if is_snip_policy || (!transcodings.is_empty() && transcodings.iter().all(|t| t.snipped)) {
+            return Err(anyhow!("GO_PLUS_SNIPPED: Трек SoundCloud Go+ (только 30с превью)"));
+        }
 
         let mut progressives: Vec<&ScTranscoding> = transcodings
             .iter()
             .filter(|t| {
-                t.format
-                    .as_ref()
-                    .and_then(|f| f.protocol.as_deref())
-                    == Some("progressive")
+                !t.snipped
+                    && t.format
+                        .as_ref()
+                        .and_then(|f| f.protocol.as_deref())
+                        == Some("progressive")
             })
             .collect();
         progressives.sort_by_key(|t| {
@@ -340,10 +331,11 @@ impl MusicProvider for SoundCloud {
         let mut hls_list: Vec<&ScTranscoding> = transcodings
             .iter()
             .filter(|t| {
-                t.format
-                    .as_ref()
-                    .and_then(|f| f.protocol.as_deref())
-                    == Some("hls")
+                !t.snipped
+                    && t.format
+                        .as_ref()
+                        .and_then(|f| f.protocol.as_deref())
+                        == Some("hls")
             })
             .collect();
         hls_list.sort_by_key(|t| {
@@ -507,9 +499,104 @@ impl MusicProvider for SoundCloud {
             })
             .collect())
     }
+
+    async fn resolve_url(&self, raw_url: &str) -> Result<Option<SearchItem>> {
+        if !raw_url.contains("soundcloud.com") {
+            return Ok(None);
+        }
+        let id = self.resolve_client_id().await?;
+        let val = self
+            .client
+            .get("https://api-v2.soundcloud.com/resolve")
+            .query(&[("url", raw_url), ("client_id", id.as_str())])
+            .send()
+            .await?
+            .error_for_status()?
+            .json::<serde_json::Value>()
+            .await?;
+
+        let kind = val.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+        match kind {
+            "track" => {
+                let x: ScTrack = serde_json::from_value(val)?;
+                Ok(Some(SearchItem::Track(Track {
+                    provider: Provider::SoundCloud,
+                    provider_id: x.id.to_string(),
+                    title: x.title,
+                    artists: vec![artist(&x.user)],
+                    album: None,
+                    release_date: None,
+                    duration_ms: Some(x.duration),
+                    explicit: None,
+                    track_number: None,
+                    disc_number: None,
+                    genres: x.genre.into_iter().collect(),
+                    isrc: None,
+                    url: x.permalink_url,
+                    artwork: art(x.artwork_url),
+                    popularity: x.playback_count,
+                    preview_url: None,
+                })))
+            }
+            "playlist" => {
+                let x: ScAlbum = serde_json::from_value(val)?;
+                Ok(Some(SearchItem::Album(Album {
+                    provider: Provider::SoundCloud,
+                    provider_id: x.id.to_string(),
+                    title: x.title,
+                    artists: vec![artist(&x.user)],
+                    release_date: x.release_year.map(|year| ReleaseDate {
+                        year,
+                        month: None,
+                        day: None,
+                    }),
+                    album_type: Some("Playlist".into()),
+                    total_tracks: x.track_count,
+                    genres: vec![],
+                    label: None,
+                    artwork: art(x.artwork_url),
+                    tracks: vec![],
+                    url: x.permalink_url,
+                    popularity: None,
+                })))
+            }
+            _ => Ok(None),
+        }
+    }
 }
 
 impl SoundCloud {
+    async fn search_sets(
+        &self,
+        endpoint: &str,
+        q: &str,
+        album_type: Option<String>,
+    ) -> Result<Vec<Album>> {
+        let xs: Vec<ScAlbum> = self.search(endpoint, q).await?;
+        Ok(xs
+            .into_iter()
+            .map(|x| Album {
+                provider: Provider::SoundCloud,
+                provider_id: x.id.to_string(),
+                title: x.title,
+                artists: vec![artist(&x.user)],
+                release_date: x.release_year.map(|year| ReleaseDate {
+                    year,
+                    month: None,
+                    day: None,
+                }),
+                album_type: album_type.clone(),
+                total_tracks: x.track_count,
+                genres: vec![],
+                label: None,
+                artwork: art(x.artwork_url),
+                tracks: vec![],
+                url: x.permalink_url,
+                popularity: None,
+            })
+            .collect())
+    }
+
     async fn fetch_stream_url(
         &self,
         transcoding_url: &str,

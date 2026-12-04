@@ -1,6 +1,6 @@
 use anyhow::Result;
 use async_trait::async_trait;
-use crate::models::{Album, AlbumTrack, Provider, Track};
+use crate::models::{Album, AlbumTrack, Provider, SearchItem, Track};
 
 #[async_trait]
 pub trait MusicProvider: Send + Sync {
@@ -9,6 +9,9 @@ pub trait MusicProvider: Send + Sync {
     fn status(&self) -> String;
     async fn search_tracks(&self, query: &str) -> Result<Vec<Track>>;
     async fn search_albums(&self, query: &str) -> Result<Vec<Album>>;
+    async fn search_playlists(&self, _query: &str) -> Result<Vec<Album>> {
+        Ok(vec![])
+    }
     async fn get_album_tracks(&self, _album_id: &str) -> Result<Vec<AlbumTrack>> {
         Ok(vec![])
     }
@@ -16,6 +19,9 @@ pub trait MusicProvider: Send + Sync {
         Err(anyhow::anyhow!(
             "Скачивание поддерживается только для SoundCloud"
         ))
+    }
+    async fn resolve_url(&self, _url: &str) -> Result<Option<SearchItem>> {
+        Ok(None)
     }
 }
 

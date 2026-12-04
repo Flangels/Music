@@ -18,6 +18,7 @@ use crate::{
 pub enum EventMsg {
     Tracks(Provider, Vec<Track>),
     Albums(Provider, Vec<Album>),
+    Resolved(Provider, Option<SearchItem>),
     Error(Provider, String),
     Cover(String, DynamicImage, Vec<u8>),
     TagResult(Result<(PathBuf, String), String>),
@@ -30,6 +31,8 @@ pub struct App {
     pub query: String,
     pub mode: SearchMode,
     pub filter: Option<Provider>,
+    pub artist_filter: String,
+    pub artist_input_active: bool,
     pub results: Vec<SearchItem>,
     pub selected: usize,
     pub input_active: bool,
@@ -89,6 +92,8 @@ impl App {
             query: initial_query,
             mode,
             filter: None,
+            artist_filter: String::new(),
+            artist_input_active: false,
             results: vec![],
             selected: 0,
             input_active: false,
@@ -124,11 +129,19 @@ impl App {
     }
 
     pub fn filtered_results(&self) -> Vec<&SearchItem> {
+        let artist_needle = self.artist_filter.trim().to_lowercase();
         self.results
             .iter()
             .filter(|item| match &self.filter {
                 Some(provider) => item.provider() == provider,
                 None => true,
+            })
+            .filter(|item| {
+                if artist_needle.is_empty() {
+                    true
+                } else {
+                    item.matches_artist(&artist_needle)
+                }
             })
             .collect()
     }
@@ -160,6 +173,19 @@ impl App {
             EventMsg::Albums(_p, v) => {
                 self.results.extend(v.into_iter().map(SearchItem::Album));
                 self.results.sort_by_key(|x| x.title().to_lowercase());
+                self.pending = self.pending.saturating_sub(1);
+                self.loading = self.pending > 0;
+                self.sync_cover();
+            }
+            EventMsg::Resolved(_p, item) => {
+                if let Some(it) = item {
+                    self.mode = match &it {
+                        SearchItem::Track(_) => SearchMode::Tracks,
+                        SearchItem::Album(_) => SearchMode::Albums,
+                    };
+                    self.filter = None;
+                    self.results.push(it);
+                }
                 self.pending = self.pending.saturating_sub(1);
                 self.loading = self.pending > 0;
                 self.sync_cover();
@@ -376,29 +402,65 @@ impl App {
                         let cover_bytes = fetch_cover_bytes(&client, cached_bytes, cover_urls).await;
 
                         if track_provider == Provider::SoundCloud {
-                            let (audio_bytes, ext) = provider.download_track(&track_id).await?;
-                            let out_path =
-                                tagger::unique_track_path(&cwd, &item, ext, track_naming, None);
-                            let item_clone = item.clone();
-                            let final_path =
-                                tokio::task::spawn_blocking(move || -> Result<PathBuf> {
-                                    write_audio_with_remux(&out_path, &audio_bytes, ext)?;
-                                    tagger::write_metadata(
-                                        &out_path,
-                                        &item_clone,
-                                        cover_bytes.as_deref(),
+                            match provider.download_track(&track_id).await {
+                                Ok((audio_bytes, ext)) => {
+                                    let out_path = tagger::unique_track_path(
+                                        &cwd,
+                                        &item,
+                                        ext,
                                         track_naming,
                                         None,
+                                    );
+                                    let item_clone = item.clone();
+                                    let final_path = tokio::task::spawn_blocking(
+                                        move || -> Result<PathBuf> {
+                                            write_audio_with_remux(&out_path, &audio_bytes, ext)?;
+                                            tagger::write_metadata(
+                                                &out_path,
+                                                &item_clone,
+                                                cover_bytes.as_deref(),
+                                                track_naming,
+                                                None,
+                                            )
+                                        },
                                     )
-                                })
-                                .await??;
+                                    .await??;
 
-                            let name = final_path
-                                .file_name()
-                                .and_then(|n| n.to_str())
-                                .unwrap_or("трек")
-                                .to_string();
-                            Ok(format!("Скачано: {}", name))
+                                    let name = final_path
+                                        .file_name()
+                                        .and_then(|n| n.to_str())
+                                        .unwrap_or("трек")
+                                        .to_string();
+                                    Ok(format!("Скачано: {}", name))
+                                }
+                                Err(e) if e.to_string().contains("GO_PLUS_SNIPPED") => {
+                                    let _ = tx.send(EventMsg::Notice(
+                                        "Go+ превью → поиск полной версии через yt-dlp..."
+                                            .into(),
+                                    ));
+                                    let item_clone = item.clone();
+                                    let final_path = tokio::task::spawn_blocking(
+                                        move || -> Result<PathBuf> {
+                                            download_with_ytdlp(
+                                                &cwd,
+                                                &item_clone,
+                                                cover_bytes.as_deref(),
+                                                track_naming,
+                                                None,
+                                            )
+                                        },
+                                    )
+                                    .await??;
+
+                                    let name = final_path
+                                        .file_name()
+                                        .and_then(|n| n.to_str())
+                                        .unwrap_or("трек")
+                                        .to_string();
+                                    Ok(format!("Скачано (Go+ → yt-dlp): {}", name))
+                                }
+                                Err(e) => Err(e),
+                            }
                         } else {
                             let item_clone = item.clone();
                             let final_path =
@@ -571,6 +633,20 @@ impl App {
                                             .map_err(|e| anyhow::anyhow!(e))
                                             .and_then(|r| r)
                                         }
+                                        Err(e) if e.to_string().contains("GO_PLUS_SNIPPED") => {
+                                            tokio::task::spawn_blocking(move || {
+                                                download_with_ytdlp(
+                                                    &dir_clone,
+                                                    &track_item,
+                                                    cover_clone.as_deref(),
+                                                    album_naming,
+                                                    number_prefix,
+                                                )
+                                            })
+                                            .await
+                                            .map_err(|e| anyhow::anyhow!(e))
+                                            .and_then(|r| r)
+                                        }
                                         Err(e) => Err(e),
                                     }
                                 } else {
@@ -640,6 +716,10 @@ impl App {
                 }
             }
         };
+        if self.mode == SearchMode::Playlists && self.filter != Some(Provider::SoundCloud) {
+            self.mode = SearchMode::Tracks;
+            self.results.clear();
+        }
         self.selected = 0;
         self.sync_cover();
     }
@@ -653,6 +733,10 @@ impl App {
             } else {
                 self.filter = Some(provider.clone());
             }
+        }
+        if self.mode == SearchMode::Playlists && self.filter != Some(Provider::SoundCloud) {
+            self.mode = SearchMode::Tracks;
+            self.results.clear();
         }
         self.selected = 0;
         self.sync_cover();
@@ -691,7 +775,32 @@ impl App {
             return;
         }
         if self.config_open {
+            if self.artist_input_active {
+            if k.modifiers.contains(KeyModifiers::CONTROL)
+                && matches!(k.code, KeyCode::Char(c) if normalize_hotkey(c) == 'u')
+            {
+                self.artist_filter.clear();
+                self.selected = 0;
+                self.sync_cover();
+                return;
+            }
             match k.code {
+                KeyCode::Esc | KeyCode::Enter => self.artist_input_active = false,
+                KeyCode::Backspace => {
+                    self.artist_filter.pop();
+                    self.selected = 0;
+                    self.sync_cover();
+                }
+                KeyCode::Char(c) => {
+                    self.artist_filter.push(c);
+                    self.selected = 0;
+                    self.sync_cover();
+                }
+                _ => {}
+            }
+            return;
+        }
+        match k.code {
                 KeyCode::Esc => self.config_open = false,
                 KeyCode::Up => self.config_selected = self.config_selected.saturating_sub(1),
                 KeyCode::Down => self.config_selected = (self.config_selected + 1).min(5),
@@ -701,6 +810,31 @@ impl App {
                 }
                 KeyCode::Char(c) if matches!(normalize_hotkey(c), 'c' | 'q') => {
                     self.config_open = false
+                }
+                _ => {}
+            }
+            return;
+        }
+        if self.artist_input_active {
+            if k.modifiers.contains(KeyModifiers::CONTROL)
+                && matches!(k.code, KeyCode::Char(c) if normalize_hotkey(c) == 'u')
+            {
+                self.artist_filter.clear();
+                self.selected = 0;
+                self.sync_cover();
+                return;
+            }
+            match k.code {
+                KeyCode::Esc | KeyCode::Enter => self.artist_input_active = false,
+                KeyCode::Backspace => {
+                    self.artist_filter.pop();
+                    self.selected = 0;
+                    self.sync_cover();
+                }
+                KeyCode::Char(c) => {
+                    self.artist_filter.push(c);
+                    self.selected = 0;
+                    self.sync_cover();
                 }
                 _ => {}
             }
@@ -732,13 +866,18 @@ impl App {
             }
             KeyCode::Char(c) if self.input_active => self.query.push(c),
             KeyCode::Tab if !self.input_active => {
+                let is_sc = self.filter == Some(Provider::SoundCloud);
                 self.mode = match self.mode {
                     SearchMode::Tracks => SearchMode::Albums,
-                    SearchMode::Albums => SearchMode::Tracks,
+                    SearchMode::Albums if is_sc => SearchMode::Playlists,
+                    SearchMode::Albums | SearchMode::Playlists => SearchMode::Tracks,
                 };
                 self.results.clear();
                 self.selected = 0;
                 self.sync_cover();
+                if !self.query.trim().is_empty() {
+                    self.start_search();
+                }
             }
             KeyCode::Char(c) if !self.input_active => match normalize_hotkey(c) {
                 'q' => self.should_quit = true,
@@ -748,6 +887,7 @@ impl App {
                 'o' => self.open_selected(),
                 'd' => self.download_selected(),
                 'c' => self.config_open = true,
+                'a' => self.artist_input_active = true,
                 'w' if self.has_target() => self.write_tags(),
                 _ => {}
             },
@@ -773,9 +913,39 @@ impl App {
                 .push("Нет настроенных провайдеров. Заполните .env".into());
             return;
         }
-        let q = self.query.clone();
+        let q = self.query.trim().to_string();
+        if q.starts_with("http://") || q.starts_with("https://") {
+            for p in self.providers.iter().cloned() {
+                let tx = self.tx.clone();
+                let url = q.clone();
+                tokio::spawn(async move {
+                    if !p.configured() {
+                        return;
+                    }
+                    let r = p
+                        .resolve_url(&url)
+                        .await
+                        .map(|opt| EventMsg::Resolved(p.provider(), opt));
+                    let _ = tx.send(
+                        r.unwrap_or_else(|e| EventMsg::Error(p.provider(), e.to_string())),
+                    );
+                });
+            }
+            return;
+        }
+
         let mode = self.mode;
+        if mode == SearchMode::Playlists {
+            self.pending = self
+                .providers
+                .iter()
+                .filter(|p| p.configured() && p.provider() == Provider::SoundCloud)
+                .count();
+        }
         for p in self.providers.iter().cloned() {
+            if mode == SearchMode::Playlists && p.provider() != Provider::SoundCloud {
+                continue;
+            }
             let tx = self.tx.clone();
             let query = q.clone();
             tokio::spawn(async move {
@@ -789,6 +959,10 @@ impl App {
                         .map(|v| EventMsg::Tracks(p.provider(), v)),
                     SearchMode::Albums => p
                         .search_albums(&query)
+                        .await
+                        .map(|v| EventMsg::Albums(p.provider(), v)),
+                    SearchMode::Playlists => p
+                        .search_playlists(&query)
                         .await
                         .map(|v| EventMsg::Albums(p.provider(), v)),
                 };
@@ -805,8 +979,10 @@ fn normalize_hotkey(c: char) -> char {
         'ш' | 'Ш' | 'I' => 'i',
         'щ' | 'Щ' | 'O' => 'o',
         'а' | 'А' | 'F' => 'f',
+        'ф' | 'Ф' | 'A' => 'a',
         'в' | 'В' | 'D' => 'd',
         'с' | 'С' | 'C' => 'c',
+        'г' | 'Г' | 'U' => 'u',
         other => other,
     }
 }

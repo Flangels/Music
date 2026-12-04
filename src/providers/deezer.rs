@@ -231,4 +231,106 @@ impl MusicProvider for Deezer {
             })
             .collect())
     }
+
+    async fn resolve_url(&self, raw_url: &str) -> Result<Option<SearchItem>> {
+        if !raw_url.contains("deezer.com") {
+            return Ok(None);
+        }
+        let parsed = reqwest::Url::parse(raw_url)?;
+        let segs: Vec<&str> = parsed
+            .path_segments()
+            .map(|s| s.filter(|p| !p.is_empty()).collect())
+            .unwrap_or_default();
+
+        for win in segs.windows(2) {
+            match (win[0], win[1]) {
+                ("track", id) if id.chars().all(|c| c.is_ascii_digit()) => {
+                    let x = self
+                        .client
+                        .get(format!("https://api.deezer.com/track/{id}"))
+                        .send()
+                        .await?
+                        .error_for_status()?
+                        .json::<DzTrack>()
+                        .await?;
+                    let artwork = x
+                        .album
+                        .as_ref()
+                        .map(|a| Artwork {
+                            small: a.cover_small.clone(),
+                            medium: a.cover_medium.clone(),
+                            large: a.cover_big.clone(),
+                            original: a.cover_xl.clone(),
+                        })
+                        .unwrap_or_default();
+                    let album = x.album.map(|a| AlbumRef {
+                        id: a.id.map(|v| v.to_string()),
+                        title: a.title,
+                        url: a.id.map(|v| format!("https://www.deezer.com/album/{v}")),
+                        release_date: None,
+                        artwork: Artwork {
+                            small: a.cover_small,
+                            medium: a.cover_medium,
+                            large: a.cover_big,
+                            original: a.cover_xl,
+                        },
+                    });
+                    return Ok(Some(SearchItem::Track(Track {
+                        provider: Provider::Deezer,
+                        provider_id: x.id.to_string(),
+                        title: x.title,
+                        artists: x.artist.into_iter().map(to_artist).collect(),
+                        album,
+                        release_date: None,
+                        duration_ms: x.duration.map(|s| s * 1000),
+                        explicit: x.explicit_lyrics,
+                        track_number: None,
+                        disc_number: None,
+                        genres: vec![],
+                        isrc: None,
+                        url: x
+                            .link
+                            .unwrap_or_else(|| format!("https://www.deezer.com/track/{}", x.id)),
+                        artwork,
+                        popularity: None,
+                        preview_url: x.preview,
+                    })));
+                }
+                ("album", id) if id.chars().all(|c| c.is_ascii_digit()) => {
+                    let x = self
+                        .client
+                        .get(format!("https://api.deezer.com/album/{id}"))
+                        .send()
+                        .await?
+                        .error_for_status()?
+                        .json::<DzAlbum>()
+                        .await?;
+                    return Ok(Some(SearchItem::Album(Album {
+                        provider: Provider::Deezer,
+                        provider_id: x.id.to_string(),
+                        title: x.title,
+                        artists: x.artist.into_iter().map(to_artist).collect(),
+                        release_date: None,
+                        album_type: x.record_type,
+                        total_tracks: x.nb_tracks,
+                        genres: vec![],
+                        label: None,
+                        artwork: Artwork {
+                            small: x.cover_small,
+                            medium: x.cover_medium,
+                            large: x.cover_big,
+                            original: x.cover_xl,
+                        },
+                        tracks: vec![],
+                        url: x
+                            .link
+                            .unwrap_or_else(|| format!("https://www.deezer.com/album/{}", x.id)),
+                        popularity: None,
+                    })));
+                }
+                _ => {}
+            }
+        }
+        Ok(None)
+    }
 }
